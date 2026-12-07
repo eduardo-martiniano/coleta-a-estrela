@@ -2,394 +2,596 @@
 import networkx as nx
 import matplotlib.pyplot as plt
 from itertools import combinations
+from time import perf_counter
 
 # ============================================================
 # 1. CONFIGURACAO DO MAPA
 # ============================================================
 
-G = nx.Graph()
+G = nx.grid_2d_graph(6, 6)
 
-# Malha urbana simulada: 6 x 6 cruzamentos.
-# Cada aresta representa uma rua de distancia 1.
-coordenadas = [
-    (x, y)
-    for x in range(6)
-    for y in range(6)
-]
+for u, v in G.edges():
+    G[u][v]["weight"] = 1.0
 
-for no in coordenadas:
-    G.add_node(no, pos=no)
+pos = {no: no for no in G.nodes()}
 
-# Cria ruas horizontais e verticais
-for x, y in coordenadas:
-    for vizinho in [(x + 1, y), (x, y + 1)]:
-        if vizinho in G:
-            G.add_edge((x, y), vizinho, weight=1.0)
-
-# Base do caminhao
 base = (0, 0)
 
-# Ecopontos numerados e suas localizacoes no mapa
-ecopontos = {
-    1: (2, 0),
-    2: (5, 1),
-    3: (4, 3),
-    4: (1, 2),
-    5: (0, 5),
-    6: (3, 5),
-    7: (5, 5),
-    8: (2, 4),
-}
+# Tres cenarios de teste
+cenarios = {
+    "Pequeno": {
+        1: (2, 0),
+        2: (5, 1),
+        3: (4, 3),
+        4: (1, 2),
+    },
 
-# Todos os pontos que precisam ser conectados
-pontos = [base] + list(ecopontos.values())
+    "Intermediario": {
+        1: (2, 0),
+        2: (5, 1),
+        3: (4, 3),
+        4: (1, 2),
+        5: (0, 5),
+        6: (3, 5),
+    },
+
+    "Grande": {
+        1: (2, 0),
+        2: (5, 1),
+        3: (4, 3),
+        4: (1, 2),
+        5: (0, 5),
+        6: (3, 5),
+        7: (5, 5),
+        8: (2, 4),
+    }
+}
 
 
 # ============================================================
-# 2. HEURISTICA DO A*
+# 2. HEURISTICA E CALCULO DOS CAMINHOS
 # ============================================================
 
 def heuristica(a, b):
-    # Distancia Manhattan: movimentos horizontais e verticais
     return abs(a[0] - b[0]) + abs(a[1] - b[1])
 
 
+def calcular_distancias(ecopontos):
+
+    pontos = [base] + list(ecopontos.values())
+
+    distancias = {}
+
+    for a, b in combinations(pontos, 2):
+
+        caminho = nx.astar_path(
+            G,
+            a,
+            b,
+            heuristic=heuristica,
+            weight="weight"
+        )
+
+        distancia = nx.path_weight(
+            G,
+            caminho,
+            weight="weight"
+        )
+
+        distancias[(a, b)] = distancia
+        distancias[(b, a)] = distancia
+
+    for ponto in pontos:
+        distancias[(ponto, ponto)] = 0
+
+    return distancias
+
+
 # ============================================================
-# 3. A*: MENOR CAMINHO ENTRE DOIS PONTOS
+# 3. CALCULO DA DISTANCIA DE UMA ROTA
 # ============================================================
 
-def calcular_caminho(origem, destino):
-    caminho = nx.astar_path(
-        G,
-        origem,
-        destino,
-        heuristic=heuristica,
-        weight="weight",
+def calcular_distancia_rota(ordem, ecopontos, distancias):
+
+    sequencia = (
+        [base]
+        + [ecopontos[i] for i in ordem]
+        + [base]
     )
 
-    distancia = nx.path_weight(
-        G, caminho, weight="weight"
-    )
+    total = 0
 
-    return caminho, distancia
+    for origem, destino in zip(
+        sequencia[:-1],
+        sequencia[1:]
+    ):
+        total += distancias[(origem, destino)]
 
-
-# ============================================================
-# 4. CALCULA DISTANCIAS ENTRE TODOS OS PONTOS IMPORTANTES
-# ============================================================
-
-# A* calcula os menores caminhos entre base e ecopontos.
-# A matriz resultante sera usada para otimizar a ordem de visita.
-
-distancias = {}
-caminhos = {}
-
-for a, b in combinations(pontos, 2):
-    caminho, distancia = calcular_caminho(a, b)
-
-    distancias[(a, b)] = distancia
-    distancias[(b, a)] = distancia
-
-    caminhos[(a, b)] = caminho
-    caminhos[(b, a)] = caminho[::-1]
-
-    # Distancia do ponto para ele mesmo
-    distancias[(a, a)] = 0.0
-    caminhos[(a, a)] = [a]
+    return total
 
 
 # ============================================================
-# 5. OTIMIZACAO GLOBAL DA ROTA
+# 4. ESTRATEGIA 1: ROTA SEQUENCIAL
 # ============================================================
 
-# Programacao dinamica exata (Held-Karp).
-# Testa estados formados pelos ecopontos ja visitados e
-# pela posicao atual, sem precisar enumerar todas as rotas.
-#
-# Isso encontra a melhor ordem global para os pontos modelados.
+def rota_sequencial(ecopontos):
 
-ids = list(ecopontos.keys())
-quantidade = len(ids)
+    inicio = perf_counter()
 
-# Cada estado e (mascara de visitados, ultimo ecoponto).
-# Valor: (custo acumulado, ecoponto anterior).
-dp = {}
+    ordem = list(ecopontos.keys())
 
-# Inicializa rotas que saem da base e visitam um ecoponto
-for i, id_ponto in enumerate(ids):
-    mascara = 1 << i
-    local = ecopontos[id_ponto]
+    tempo = perf_counter() - inicio
 
-    dp[(mascara, i)] = (
-        distancias[(base, local)],
-        None
-    )
+    return ordem, tempo
 
-# Preenche os estados com mais ecopontos visitados
-for tamanho in range(2, quantidade + 1):
-    for grupo in combinations(range(quantidade), tamanho):
-        mascara = sum(1 << i for i in grupo)
 
-        for ultimo in grupo:
-            mascara_anterior = mascara ^ (1 << ultimo)
-            local_ultimo = ecopontos[ids[ultimo]]
+# ============================================================
+# 5. ESTRATEGIA 2: VIZINHO MAIS PROXIMO
+# ============================================================
 
-            melhor_custo = float("inf")
-            melhor_anterior = None
+def vizinho_mais_proximo(ecopontos, distancias):
 
-            for anterior in grupo:
-                if anterior == ultimo:
-                    continue
+    inicio = perf_counter()
 
-                estado_anterior = (
-                    mascara_anterior, anterior
+    nao_visitados = list(ecopontos.keys())
+
+    ordem = []
+    atual = base
+
+    while nao_visitados:
+
+        proximo = min(
+            nao_visitados,
+            key=lambda i: distancias[
+                (atual, ecopontos[i])
+            ]
+        )
+
+        ordem.append(proximo)
+        atual = ecopontos[proximo]
+
+        nao_visitados.remove(proximo)
+
+    tempo = perf_counter() - inicio
+
+    return ordem, tempo
+
+
+# ============================================================
+# 6. ESTRATEGIA 3: HELD-KARP (SOLUCAO OTIMA)
+# ============================================================
+
+def held_karp(ecopontos, distancias):
+
+    inicio = perf_counter()
+
+    ids = list(ecopontos.keys())
+    quantidade = len(ids)
+
+    dp = {}
+
+    # Inicializacao: base ate cada ecoponto
+    for i, id_ponto in enumerate(ids):
+
+        mascara = 1 << i
+
+        dp[(mascara, i)] = (
+            distancias[(base, ecopontos[id_ponto])],
+            None
+        )
+
+    # Calcula os estados da programacao dinamica
+    for tamanho in range(2, quantidade + 1):
+
+        for grupo in combinations(range(quantidade), tamanho):
+
+            mascara = sum(1 << i for i in grupo)
+
+            for ultimo in grupo:
+
+                mascara_anterior = mascara ^ (1 << ultimo)
+
+                melhor_custo = float("inf")
+                melhor_anterior = None
+
+                for anterior in grupo:
+
+                    if anterior == ultimo:
+                        continue
+
+                    custo = (
+                        dp[(mascara_anterior, anterior)][0]
+                        + distancias[
+                            (
+                                ecopontos[ids[anterior]],
+                                ecopontos[ids[ultimo]]
+                            )
+                        ]
+                    )
+
+                    if custo < melhor_custo:
+
+                        melhor_custo = custo
+                        melhor_anterior = anterior
+
+                dp[(mascara, ultimo)] = (
+                    melhor_custo,
+                    melhor_anterior
                 )
 
-                custo_anterior = dp[estado_anterior][0]
-                local_anterior = ecopontos[ids[anterior]]
+    # Escolhe o melhor retorno para a base
+    mascara_completa = (1 << quantidade) - 1
 
-                custo = (
-                    custo_anterior
-                    + distancias[(local_anterior, local_ultimo)]
-                )
+    melhor_custo = float("inf")
+    ultimo_escolhido = None
 
-                if custo < melhor_custo:
-                    melhor_custo = custo
-                    melhor_anterior = anterior
+    for ultimo in range(quantidade):
 
-            dp[(mascara, ultimo)] = (
-                melhor_custo,
-                melhor_anterior
-            )
+        custo = (
+            dp[(mascara_completa, ultimo)][0]
+            + distancias[
+                (ecopontos[ids[ultimo]], base)
+            ]
+        )
 
-# Escolhe o ultimo ecoponto considerando o retorno a base
-mascara_completa = (1 << quantidade) - 1
+        if custo < melhor_custo:
 
-melhor_custo_total = float("inf")
-ultimo_escolhido = None
+            melhor_custo = custo
+            ultimo_escolhido = ultimo
 
-for ultimo in range(quantidade):
-    custo_parcial = dp[(mascara_completa, ultimo)][0]
-    local_ultimo = ecopontos[ids[ultimo]]
+    # Reconstrucao da rota
+    ordem_indices = []
 
-    custo_total = (
-        custo_parcial + distancias[(local_ultimo, base)]
+    mascara = mascara_completa
+    atual = ultimo_escolhido
+
+    while atual is not None:
+
+        ordem_indices.append(atual)
+
+        _, anterior = dp[(mascara, atual)]
+
+        mascara ^= 1 << atual
+        atual = anterior
+
+    ordem_indices.reverse()
+
+    ordem = [ids[i] for i in ordem_indices]
+
+    tempo = perf_counter() - inicio
+
+    return ordem, tempo, melhor_custo
+
+
+# ============================================================
+# 7. EXECUCAO DOS EXPERIMENTOS
+# ============================================================
+
+resultados = {}
+
+print("\n========================================")
+print("       RESULTADOS DOS EXPERIMENTOS")
+print("========================================")
+
+for nome, ecopontos in cenarios.items():
+
+    # Pre-processamento dos caminhos com A*
+    inicio_a = perf_counter()
+
+    distancias = calcular_distancias(ecopontos)
+
+    tempo_a = perf_counter() - inicio_a
+
+    # Estratégia 1: sequencial
+    ordem_seq, tempo_seq = rota_sequencial(ecopontos)
+
+    distancia_seq = calcular_distancia_rota(
+        ordem_seq, ecopontos, distancias
     )
 
-    if custo_total < melhor_custo_total:
-        melhor_custo_total = custo_total
-        ultimo_escolhido = ultimo
+    # Estratégia 2: vizinho mais próximo
+    ordem_viz, tempo_viz = vizinho_mais_proximo(
+        ecopontos, distancias
+    )
 
-# Reconstrói a ordem ótima
-ordem_indices = []
-mascara = mascara_completa
-atual = ultimo_escolhido
+    distancia_viz = calcular_distancia_rota(
+        ordem_viz, ecopontos, distancias
+    )
 
-while atual is not None:
-    ordem_indices.append(atual)
+    # Estratégia 3: Held-Karp
+    ordem_otima, tempo_otimo, distancia_otima = held_karp(
+        ecopontos, distancias
+    )
 
-    custo, anterior = dp[(mascara, atual)]
-    mascara ^= 1 << atual
-    atual = anterior
+    # Economia percentual
+    economia_viz = (
+        (distancia_seq - distancia_viz)
+        / distancia_seq
+    ) * 100
 
-ordem_indices.reverse()
-ordem_otima = [ids[i] for i in ordem_indices]
+    economia_otima = (
+        (distancia_seq - distancia_otima)
+        / distancia_seq
+    ) * 100
+
+    resultados[nome] = {
+        "quantidade": len(ecopontos),
+        "sequencial": distancia_seq,
+        "vizinho": distancia_viz,
+        "otima": distancia_otima,
+        "tempo_a": tempo_a,
+        "tempo_seq": tempo_seq,
+        "tempo_viz": tempo_viz,
+        "tempo_otimo": tempo_otimo,
+        "economia_viz": economia_viz,
+        "economia_otima": economia_otima,
+        "ordem_otima": ordem_otima,
+        "ecopontos": ecopontos,
+        "distancias": distancias
+    }
+
+    print(f"\nCENARIO: {nome}")
+    print(f"Ecopontos: {len(ecopontos)}")
+
+    print(f"Rota sequencial: {distancia_seq:.1f}")
+    print(f"Vizinho mais proximo: {distancia_viz:.1f}")
+    print(f"Rota otima: {distancia_otima:.1f}")
+
+    print(f"Economia vizinho mais proximo: {economia_viz:.2f}%")
+    print(f"Economia rota otima: {economia_otima:.2f}%")
+
+    print(f"Tempo A*: {tempo_a:.6f} segundos")
+    print(f"Tempo vizinho mais proximo: {tempo_viz:.6f} segundos")
+    print(f"Tempo Held-Karp: {tempo_otimo:.6f} segundos")
+
+    print("Ordem otima:", ordem_otima)
 
 
 # ============================================================
-# 6. MONTA A ROTA COMPLETA PELAS RUAS
+# 8. GRAFICO 1: COMPARACAO DAS DISTANCIAS
 # ============================================================
 
-sequencia_pontos = (
+nomes = list(resultados.keys())
+
+sequencial = [
+    resultados[n]["sequencial"] for n in nomes
+]
+
+vizinho = [
+    resultados[n]["vizinho"] for n in nomes
+]
+
+otima = [
+    resultados[n]["otima"] for n in nomes
+]
+
+x = range(len(nomes))
+largura = 0.25
+
+plt.figure(figsize=(10, 6))
+
+plt.bar(
+    [i - largura for i in x],
+    sequencial,
+    largura,
+    label="Sequencial"
+)
+
+plt.bar(
+    x,
+    vizinho,
+    largura,
+    label="Vizinho mais proximo"
+)
+
+plt.bar(
+    [i + largura for i in x],
+    otima,
+    largura,
+    label="A* + Held-Karp"
+)
+
+plt.xticks(list(x), nomes)
+plt.ylabel("Distancia total")
+plt.xlabel("Cenarios")
+plt.title("Comparacao da distancia percorrida")
+plt.legend()
+plt.grid(axis="y", alpha=0.3)
+
+plt.tight_layout()
+plt.show()
+
+
+# ============================================================
+# 9. GRAFICO 2: ECONOMIA DE DISTANCIA
+# ============================================================
+
+economia = [
+    resultados[n]["economia_otima"] for n in nomes
+]
+
+plt.figure(figsize=(9, 5))
+
+plt.plot(
+    nomes,
+    economia,
+    marker="o",
+    linewidth=2
+)
+
+plt.ylabel("Economia (%)")
+plt.xlabel("Cenarios")
+plt.title("Reducao de distancia com a rota otima")
+plt.grid(alpha=0.3)
+
+for i, valor in enumerate(economia):
+    plt.annotate(
+        f"{valor:.1f}%",
+        (i, valor),
+        xytext=(0, 9),
+        textcoords="offset points",
+        ha="center"
+    )
+
+plt.tight_layout()
+plt.show()
+
+
+# ============================================================
+# 10. GRAFICO 3: TEMPO DE EXECUCAO
+# ============================================================
+
+tempos_vizinho = [
+    resultados[n]["tempo_viz"] for n in nomes
+]
+
+tempos_otimo = [
+    resultados[n]["tempo_otimo"] for n in nomes
+]
+
+plt.figure(figsize=(9, 5))
+
+plt.plot(
+    nomes,
+    tempos_vizinho,
+    marker="o",
+    label="Vizinho mais proximo"
+)
+
+plt.plot(
+    nomes,
+    tempos_otimo,
+    marker="o",
+    label="Held-Karp"
+)
+
+plt.ylabel("Tempo (segundos)")
+plt.xlabel("Cenarios")
+plt.title("Comparacao do tempo de execucao")
+plt.legend()
+plt.grid(alpha=0.3)
+
+plt.tight_layout()
+plt.show()
+
+
+# ============================================================
+# 11. GRAFICO 4: VISUALIZACAO DA ROTA OTIMA
+# ============================================================
+
+# Exibe o maior cenário
+nome = "Grande"
+
+dados = resultados[nome]
+
+ecopontos = dados["ecopontos"]
+ordem_otima = dados["ordem_otima"]
+
+sequencia = (
     [base]
     + [ecopontos[i] for i in ordem_otima]
     + [base]
 )
 
 rota_completa = []
-distancia_verificada = 0.0
 
 for origem, destino in zip(
-    sequencia_pontos[:-1],
-    sequencia_pontos[1:]
+    sequencia[:-1],
+    sequencia[1:]
 ):
-    trecho = caminhos[(origem, destino)]
 
-    if not rota_completa:
-        rota_completa.extend(trecho)
-    else:
-        rota_completa.extend(trecho[1:])
-
-    distancia_verificada += distancias[(origem, destino)]
-
-
-# ============================================================
-# 7. RESULTADOS NO TERMINAL
-# ============================================================
-
-print("\n============================================")
-print(" ROTEIRIZACAO OTIMA DOS ECOPONTOS")
-print("============================================")
-
-print("\nOrdem ótima de visita:")
-print("Base", end="")
-
-for numero in ordem_otima:
-    print(f" -> Ecoponto {numero}", end="")
-
-print(" -> Base")
-
-print("\n\nDetalhamento dos trechos:")
-
-for origem, destino in zip(
-    sequencia_pontos[:-1],
-    sequencia_pontos[1:]
-):
-    if origem == base:
-        nome_origem = "Base"
-    else:
-        nome_origem = f"Ecoponto {list(ecopontos.keys())[
-            list(ecopontos.values()).index(origem)
-        ]}"
-
-    if destino == base:
-        nome_destino = "Base"
-    else:
-        nome_destino = f"Ecoponto {list(ecopontos.keys())[
-            list(ecopontos.values()).index(destino)
-        ]}"
-
-    print(
-        f"{nome_origem} -> {nome_destino}: "
-        f"{distancias[(origem, destino)]:.1f} unidades"
+    caminho = nx.astar_path(
+        G,
+        origem,
+        destino,
+        heuristic=heuristica,
+        weight="weight"
     )
 
-print("\nDistancia total otima:", melhor_custo_total)
-print("Distancia da rota reconstruida:", distancia_verificada)
-print("Retorno a base: Sim")
-print("Todos os ecopontos visitados:", len(ordem_otima))
-print("Garantia: otimo para o grafo e os custos definidos.")
+    if not rota_completa:
+        rota_completa.extend(caminho)
+    else:
+        rota_completa.extend(caminho[1:])
 
-
-# ============================================================
-# 8. VISUALIZACAO DO MAPA E DA ROTA
-# ============================================================
-
-pos = nx.get_node_attributes(G, "pos")
-
-fig, ax = plt.subplots(figsize=(12, 10))
-
-# Todas as ruas
-nx.draw_networkx_edges(
-    G,
-    pos,
-    ax=ax,
-    edge_color="lightgray",
-    width=1.5,
+arestas_rota = list(
+    zip(rota_completa[:-1], rota_completa[1:])
 )
 
-# Cruzamentos sem rótulos para reduzir a poluição visual
+fig, ax = plt.subplots(figsize=(10, 8))
+
+nx.draw_networkx_edges(
+    G, pos,
+    ax=ax,
+    edge_color="lightgray",
+    width=1.5
+)
+
 nx.draw_networkx_nodes(
-    G,
-    pos,
+    G, pos,
     ax=ax,
     node_color="white",
     edgecolors="gray",
-    node_size=100,
+    node_size=100
 )
 
-# Ecopontos
+nx.draw_networkx_edges(
+    G, pos,
+    edgelist=arestas_rota,
+    ax=ax,
+    edge_color="blue",
+    width=3
+)
+
 nx.draw_networkx_nodes(
-    G,
-    pos,
+    G, pos,
     nodelist=list(ecopontos.values()),
     ax=ax,
     node_color="orange",
     edgecolors="black",
-    node_size=650,
+    node_size=600
 )
 
-# Base
 nx.draw_networkx_nodes(
-    G,
-    pos,
+    G, pos,
     nodelist=[base],
     ax=ax,
     node_color="green",
     edgecolors="black",
-    node_size=900,
+    node_size=850
 )
 
-# Números dos ecopontos
 rotulos = {
     local: str(numero)
     for numero, local in ecopontos.items()
 }
 
 nx.draw_networkx_labels(
-    G,
-    pos,
+    G, pos,
     labels=rotulos,
     ax=ax,
-    font_size=10,
-    font_weight="bold",
+    font_weight="bold"
 )
 
-# Rota final
-arestas_rota = list(
-    zip(rota_completa[:-1], rota_completa[1:])
-)
+for visita, numero in enumerate(ordem_otima, start=1):
 
-nx.draw_networkx_edges(
-    G,
-    pos,
-    edgelist=arestas_rota,
-    ax=ax,
-    edge_color="blue",
-    width=3.5,
-)
-
-# Destaca a base por cima da rota
-nx.draw_networkx_nodes(
-    G,
-    pos,
-    nodelist=[base],
-    ax=ax,
-    node_color="green",
-    edgecolors="black",
-    node_size=900,
-)
-
-# Exibe a ordem de visita ao lado de cada ecoponto
-for ordem, numero in enumerate(ordem_otima, start=1):
     x, y = ecopontos[numero]
 
     ax.annotate(
-        f"visita {ordem}",
+        f"Visita {visita}",
         (x, y),
-        xytext=(0, 17),
+        xytext=(0, 16),
         textcoords="offset points",
         ha="center",
-        fontsize=8,
-        color="darkblue",
+        fontsize=8
     )
 
 ax.set_title(
-    "Rota de menor distancia: todos os ecopontos e retorno a base",
-    fontsize=13,
-)
-
-ax.text(
-    0.5,
-    -0.06,
-    "Verde = Base | Laranja = Ecopontos | Azul = Rota | "
-    f"Distancia total = {melhor_custo_total:.1f} unidades",
-    transform=ax.transAxes,
-    ha="center",
-    fontsize=10,
+    f"Rota otimizada - Cenario {nome}\n"
+    f"Distancia total: {dados['otima']:.1f} unidades"
 )
 
 ax.set_aspect("equal")
 ax.axis("off")
+
 plt.tight_layout()
 plt.show()
