@@ -476,122 +476,141 @@ plt.show()
 
 
 # ============================================================
-# 11. GRAFICO 4: VISUALIZACAO DA ROTA OTIMA
+# 11. VISUALIZACAO DAS 9 ROTAS
 # ============================================================
 
-# Exibe o maior cenário
-nome = "Grande"
-
-dados = resultados[nome]
-
-ecopontos = dados["ecopontos"]
-ordem_otima = dados["ordem_otima"]
-
-sequencia = (
-    [base]
-    + [ecopontos[i] for i in ordem_otima]
-    + [base]
-)
-
-rota_completa = []
-
-for origem, destino in zip(
-    sequencia[:-1],
-    sequencia[1:]
-):
-
-    caminho = nx.astar_path(
-        G,
-        origem,
-        destino,
-        heuristic=heuristica,
-        weight="weight"
+def reconstruir_rota(ordem, ecopontos):
+    """Monta o caminho completo da base, passando pelos ecopontos e voltando."""
+    sequencia = (
+        [base]
+        + [ecopontos[i] for i in ordem]
+        + [base]
     )
 
-    if not rota_completa:
-        rota_completa.extend(caminho)
-    else:
-        rota_completa.extend(caminho[1:])
+    rota_completa = []
 
-arestas_rota = list(
-    zip(rota_completa[:-1], rota_completa[1:])
-)
+    for origem, destino in zip(sequencia[:-1], sequencia[1:]):
+        caminho = nx.astar_path(
+            G,
+            origem,
+            destino,
+            heuristic=heuristica,
+            weight="weight"
+        )
 
-fig, ax = plt.subplots(figsize=(10, 8))
+        if not rota_completa:
+            rota_completa.extend(caminho)
+        else:
+            rota_completa.extend(caminho[1:])
 
-nx.draw_networkx_edges(
-    G, pos,
-    ax=ax,
-    edge_color="lightgray",
-    width=1.5
-)
+    return rota_completa
 
-nx.draw_networkx_nodes(
-    G, pos,
-    ax=ax,
-    node_color="white",
-    edgecolors="gray",
-    node_size=100
-)
 
-nx.draw_networkx_edges(
-    G, pos,
-    edgelist=arestas_rota,
-    ax=ax,
-    edge_color="blue",
-    width=3
-)
+# Para cada cenário, desenha as três estratégias lado a lado.
+for nome, dados in resultados.items():
 
-nx.draw_networkx_nodes(
-    G, pos,
-    nodelist=list(ecopontos.values()),
-    ax=ax,
-    node_color="orange",
-    edgecolors="black",
-    node_size=600
-)
+    ecopontos = dados["ecopontos"]
+    distancias = dados["distancias"]
 
-nx.draw_networkx_nodes(
-    G, pos,
-    nodelist=[base],
-    ax=ax,
-    node_color="green",
-    edgecolors="black",
-    node_size=850
-)
+    # Recupera a ordem de visita de cada estratégia.
+    ordem_sequencial = list(ecopontos.keys())
+    ordem_vizinho, _ = vizinho_mais_proximo(ecopontos, distancias)
+    ordem_otima = dados["ordem_otima"]
 
-rotulos = {
-    local: str(numero)
-    for numero, local in ecopontos.items()
-}
+    estrategias = [
+        ("Sequencial", ordem_sequencial, dados["sequencial"]),
+        ("Vizinho mais próximo", ordem_vizinho, dados["vizinho"]),
+        ("Held-Karp (ótima)", ordem_otima, dados["otima"])
+    ]
 
-nx.draw_networkx_labels(
-    G, pos,
-    labels=rotulos,
-    ax=ax,
-    font_weight="bold"
-)
+    fig, eixos = plt.subplots(1, 3, figsize=(19, 6))
 
-for visita, numero in enumerate(ordem_otima, start=1):
+    for ax, (titulo, ordem, distancia_total) in zip(eixos, estrategias):
 
-    x, y = ecopontos[numero]
+        rota_completa = reconstruir_rota(ordem, ecopontos)
+        arestas_rota = list(zip(rota_completa[:-1], rota_completa[1:]))
 
-    ax.annotate(
-        f"Visita {visita}",
-        (x, y),
-        xytext=(0, 16),
-        textcoords="offset points",
-        ha="center",
-        fontsize=8
+        # Desenha todas as ruas do mapa.
+        nx.draw_networkx_edges(
+            G, pos,
+            ax=ax,
+            edge_color="lightgray",
+            width=1.2
+        )
+
+        # Desenha os cruzamentos.
+        nx.draw_networkx_nodes(
+            G, pos,
+            ax=ax,
+            node_color="white",
+            edgecolors="gray",
+            node_size=65
+        )
+
+        # Destaca o caminho percorrido.
+        nx.draw_networkx_edges(
+            G, pos,
+            edgelist=arestas_rota,
+            ax=ax,
+            edge_color="blue",
+            width=2.5
+        )
+
+        # Destaca os ecopontos.
+        nx.draw_networkx_nodes(
+            G, pos,
+            nodelist=list(ecopontos.values()),
+            ax=ax,
+            node_color="orange",
+            edgecolors="black",
+            node_size=350
+        )
+
+        # Destaca a base.
+        nx.draw_networkx_nodes(
+            G, pos,
+            nodelist=[base],
+            ax=ax,
+            node_color="green",
+            edgecolors="black",
+            node_size=500
+        )
+
+        # Numera os ecopontos.
+        rotulos = {
+            local: str(numero)
+            for numero, local in ecopontos.items()
+        }
+
+        nx.draw_networkx_labels(
+            G, pos,
+            labels=rotulos,
+            ax=ax,
+            font_weight="bold",
+            font_size=9
+        )
+
+        # Mostra a ordem em que os ecopontos são visitados.
+        for visita, numero in enumerate(ordem, start=1):
+            x, y = ecopontos[numero]
+            ax.annotate(
+                f"Visita {visita}",
+                (x, y),
+                xytext=(0, 13),
+                textcoords="offset points",
+                ha="center",
+                fontsize=7
+            )
+
+        ax.set_title(
+            f"{titulo}\nDistância: {distancia_total:.1f} unidades"
+        )
+        ax.set_aspect("equal")
+        ax.axis("off")
+
+    fig.suptitle(
+        f"Cenário {nome} — comparação das três rotas",
+        fontsize=14
     )
-
-ax.set_title(
-    f"Rota otimizada - Cenario {nome}\n"
-    f"Distancia total: {dados['otima']:.1f} unidades"
-)
-
-ax.set_aspect("equal")
-ax.axis("off")
-
-plt.tight_layout()
-plt.show()
+    plt.tight_layout()
+    plt.show()
